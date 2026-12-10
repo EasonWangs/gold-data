@@ -1,0 +1,65 @@
+# Standalone Container Manager project. Copy to docker-compose.yml on the NAS,
+# and place .env beside it. See NAS_DEPLOYMENT.md for existing-container migration.
+services:
+  web:
+    image: ${GOLD_IMAGE:?Set GOLD_IMAGE in .env to the published image including its tag}
+    container_name: gold-data-web
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      GOLD_ADMIN_TOKEN: ${GOLD_ADMIN_TOKEN:?Set GOLD_ADMIN_TOKEN in .env}
+      GOLD_PUSH_CONFIG_PATH: /app/data/push_channels.json
+      GOLD_SGE_PROVIDER: ${GOLD_SGE_PROVIDER:-direct}
+    ports:
+      - "${GOLD_HOST_PORT:-5080}:5080"
+    volumes:
+      - push-runtime:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:5080/api/info', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  scheduler:
+    image: ${GOLD_IMAGE:?Set GOLD_IMAGE in .env to the published image including its tag}
+    container_name: gold-data-scheduler
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      GOLD_ADMIN_TOKEN: ${GOLD_ADMIN_TOKEN:?Set GOLD_ADMIN_TOKEN in .env}
+      GOLD_PUSH_CONFIG_PATH: /app/data/push_channels.json
+      GOLD_SGE_PROVIDER: ${GOLD_SGE_PROVIDER:-direct}
+    command: ["python", "gold_service.py", "--scheduler-only"]
+    volumes:
+      - push-runtime:/app/data
+    depends_on:
+      web:
+        condition: service_healthy
+
+# For migration, replace this block with the existing external volume declaration
+# documented in NAS_DEPLOYMENT.md. Otherwise a new project-scoped volume is used.
+volumes:
+  push-runtime:

@@ -20,6 +20,11 @@ docker compose up -d --build
 
 完整的 NAS、反向代理和更新说明见 [NAS_DEPLOYMENT.md](NAS_DEPLOYMENT.md)。
 
+群晖 Container Manager「项目」可用 [compose.synology.yaml](compose.synology.yaml)
+直接运行已发布镜像，统一管理这两个容器，无需在 NAS 上构建源码。将它保存为
+`docker-compose.yml`，与填写好的 `.env` 放在同一目录；迁移现有容器时先按部署文档
+沿用原数据卷和端口，再停用旧容器。
+
 行情支持 `direct`（默认直连上金所）和 `akshare` 两种获取方式。在后台「行情设置」
 输入管理令牌、选择方式并点击「保存并切换」，后续查询与定时推送自动生效，无需修改
 环境变量或重启容器。`/api/info` 的 `data_provider` 显示生效配置。两种方式保留相同的

@@ -2,6 +2,68 @@
 
 本项目使用两个容器：`web` 提供网页和 API，`scheduler` 是唯一的定时推送进程。请不要额外启动第二个 `scheduler` 容器，否则同一时点可能重复推送。
 
+## 群晖 Container Manager 项目（使用已发布镜像）
+
+一个项目可以统一管理 Web 和 scheduler，包括启动、停止、日志和更新；项目内仍有两个容器。群晖的项目功能使用 Compose 编排，参见 [群晖项目说明](https://kb.synology.cn/zh-cn/DSM/help/ContainerManager/docker_project)。
+
+### 准备项目文件
+
+1. 在 File Station 创建项目目录，例如 `/volume1/docker/gold-data`。
+2. 将本仓库的 [compose.synology.yaml](compose.synology.yaml) 上传到该目录，命名为 `docker-compose.yml`。它是一份完整配置，不需要同时上传源码、Dockerfile 或原来的 `compose.yaml`。
+3. 将 [.env.example](.env.example) 复制为 `.env`，放在同一目录。注意文件名不能是 `.env.txt`；Compose 从项目目录读取此文件，详见 [Docker 环境变量说明](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)。
+4. 在 `.env` 中添加 `GOLD_IMAGE=实际镜像仓库/gold-data:标签`，值取自现有容器的完整镜像名称，例如使用已经验证的 `sha-...` 标签，或更新用的 `latest`。Web 和 scheduler 共用该值，不能把容器名称当作镜像名称。保留原来的 `GOLD_ADMIN_TOKEN`、`GOLD_HOST_PORT` 和其他使用中的配置；全新部署时需替换示例管理令牌。如果原来的 NAS 本地端口是 `8085`，就填 `GOLD_HOST_PORT=8085`，容器内部仍是 `5080`。
+
+`.env` 只需在首次部署时准备。行情方式和推送渠道仍在后台页面切换、保存，不需要反复编辑此文件。
+
+### 将现有两个容器迁入项目
+
+先核对旧容器挂载到 `/app/data` 的位置，并备份其中的 `push_channels.json`、`market_data.json`（若存在）。只有重新挂载原数据，后台已保存的设置才会继续保留。可在容器详情查看挂载；也可用以下只读命令确认，不会输出令牌和 Webhook：
+
+```bash
+docker inspect gold-data-web gold-data-scheduler --format '{{.Name}} image={{.Config.Image}} mounts={{json .Mounts}} ports={{json .HostConfig.PortBindings}}'
+```
+
+- **原来使用命名数据卷**：将 `docker-compose.yml` 最后的 `volumes` 段替换如下，`name` 填检查得到的真实卷名。不要直接猜卷名；`external: true` 会要求该卷已存在，避免拼写错误时意外创建空卷。参考 [Docker 外部卷说明](https://docs.docker.com/reference/compose-file/volumes/#external)。
+
+  ```yaml
+  volumes:
+    push-runtime:
+      external: true
+      name: 实际旧数据卷名
+  ```
+
+- **原来绑定 NAS 文件夹**：将两个服务中的 `- push-runtime:/app/data` 都改成 `- "/实际原目录:/app/data"`，并删除文件末尾的顶层 `volumes` 段。使用原目录和原写入权限，两个容器必须指向同一处。
+- **原来未挂载数据，或两个容器的目录不同**：先从旧 Web 容器备份实际使用的配置，统一迁移到同一共享目录后再启动项目；也可明确选择新数据卷，再从后台重新录入渠道和行情设置。不要在备份前删除旧容器。若曾自定义配置文件路径，需同时迁移对应文件并校对路径。
+
+准备好文件后，停止旧 `gold-data-scheduler` 和 `gold-data-web`，将它们改名为带 `-old` 后缀的名称，为项目释放容器名与端口。新项目会创建由它管理的新容器，不会直接接管手工创建的容器；仅停止旧容器不能解决同名冲突。保留旧容器和数据作回退，验证新项目正常后再移除旧容器，保留数据卷。旧调度器在此期间应一直停止。
+
+### 创建、验证和更新
+
+在 **Container Manager → 项目 → 新增** 中填写：
+
+| 项目项 | 设置 |
+| --- | --- |
+| 项目名称 | `gold-data` |
+| 路径 | 上述项目目录，如 `/volume1/docker/gold-data` |
+| 配置来源 | 使用该目录中的 `docker-compose.yml`；也可选择上传配置文件 |
+| 完成后启动 | 启用 |
+
+此配置没有 `build`，项目部署使用镜像，不在 NAS 上安装 Python 依赖。Web 健康检查通过后 scheduler 才启动；只有 Web 暴露端口。首次全新部署会创建共享数据卷，已有部署则使用上一步保留的存储。
+
+启动后访问 `http://NAS_IP:配置的本地端口/api/info`，并在后台读取行情设置和推送渠道确认保存数据仍在。检查两个容器都在运行，旧 scheduler 保持停止；如果已有域名反代，保留原端口即可继续使用。
+
+以后更新时，先在「映像」中下载 `GOLD_IMAGE` 指定的新镜像，再对项目执行重新构建/重新创建，使两个容器一起使用新镜像；单独停止再启动通常仍使用原容器镜像。也可在该项目目录通过 SSH 执行：
+
+```bash
+docker compose -p gold-data -f docker-compose.yml pull
+docker compose -p gold-data -f docker-compose.yml up -d
+docker compose -p gold-data -f docker-compose.yml ps
+```
+
+以上命令假定项目名为 `gold-data`；自定义名称时应保持 `-p` 一致。更新保留数据卷，行情方式切换则直接在后台保存即可，无需执行这些更新命令。
+
+下面第 1～4 节是源码构建部署方式，适用于将整个仓库放在 NAS 上的场景。
+
 ## 1. 准备配置
 
 在项目目录执行：
